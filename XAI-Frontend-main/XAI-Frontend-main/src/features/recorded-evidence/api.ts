@@ -56,6 +56,40 @@ const evidenceSchema = z.object({
   execution_outcome: z.null(),
   model_reasoning: z.null(),
   integrity_status: z.literal('not_verified'),
+  execution_receipt: z
+    .object({
+      agent_id: z.string(),
+      action_name: z.string(),
+      started_at: text,
+      finished_at: text,
+      outcome: z.enum(['succeeded', 'failed', 'interrupted', 'blocked', 'incomplete']),
+      stage: z.string(),
+      failure_code: text,
+      failure_recorded_at: text.optional(),
+      summary: text,
+    })
+    .nullish(),
+  recorded_explanation: z
+    .object({
+      text: z.string(),
+      source: z.string(),
+      method: z.string(),
+      recorded_at: z.string(),
+      policy_version: text,
+    })
+    .nullish(),
+  evidence_chain: z
+    .object({
+      status: z.enum(['verified', 'not_recorded', 'invalid']),
+      checked_through: z.number(),
+      head_position: z.number(),
+      head_hash: text,
+      checkpoint_matches: z.boolean().nullable(),
+      anchor_status: z.enum(['unconfigured', 'pending', 'unavailable', 'anchored', 'mismatch']),
+      anchor_through: z.number().nullable(),
+      record_position: z.number().nullable(),
+    })
+    .optional(),
 })
 const pageSchema = z.object({
   project_id: z.string(),

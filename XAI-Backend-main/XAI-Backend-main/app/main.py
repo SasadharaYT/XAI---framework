@@ -292,3 +292,5 @@ from .governance import router as governance_router
 app.include_router(governance_router)
 from .evidence import router as evidence_router
 app.include_router(evidence_router)
+from .execution import router as execution_router
+app.include_router(execution_router)

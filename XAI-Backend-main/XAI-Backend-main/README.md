@@ -3,7 +3,7 @@
 Recorded decisions are available to active project members through
 `GET /api/v1/projects/{project_id}/evaluations` and its request-detail endpoint.
 See [recorded evidence API and migration](docs/recorded-evidence-api.md) for field
-availability, security, and the additive `evaluation_contexts` schema.
+availability, security, and the additive evidence schema.
 
 This FastAPI service implements the HTTP API used by the separate Human-in-the-Loop Python SDK. It is an API service only; it does not add a policy/risk engine or frontend.
 
@@ -43,3 +43,9 @@ Policies are stored per project and managed through authenticated GET/PUT
 does not use `GOVERNANCE_POLICY_JSON` as a fallback.
 Startup creates the additive `automatic_authorizations` table. Avoid treating
 dashboard state or any client-supplied decision or approval flag as authorization.
+
+## Execution evidence
+
+The backend records capability-negotiated SDK execution receipts in a
+project-scoped evidence journal. See the [evidence API and deployment
+guide](docs/recorded-evidence-api.md) for the migration and checkpoint schedule.

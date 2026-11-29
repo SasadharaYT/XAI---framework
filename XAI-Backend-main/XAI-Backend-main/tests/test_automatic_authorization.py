@@ -147,6 +147,7 @@ def test_human_review_still_requires_approved_single_use_receipt(context, monkey
 def test_concurrent_consumers_only_one_succeeds(context, monkeypatch, tmp_path):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
+    from app.evidence_chain import verify
 
     _, action = context
     engine = create_engine(f"sqlite:///{(tmp_path / 'concurrent.db').as_posix()}",
@@ -175,8 +176,18 @@ def test_concurrent_consumers_only_one_succeeds(context, monkeypatch, tmp_path):
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             assert sorted(pool.map(consume, range(4))) == [200, 409, 409, 409]
+
+        def evaluate_new(index):
+            request_id = f"concurrent-{index}"
+            governance.evaluate_action(action.model_copy(update={"request_id": request_id}), request_id, "p")
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(evaluate_new, range(8)))
         with sessions() as db:
-            assert db.query(main.AutomaticAuthorization).count() == 1
+            assert db.query(main.AutomaticAuthorization).count() == 9
             assert db.query(main.AuthorizationUse).count() == 1
+            chain = verify(db, "p")
+            assert chain["status"] == "verified"
+            assert chain["checked_through"] == 10
     finally:
         engine.dispose()

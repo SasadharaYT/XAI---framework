@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from typing import Any, TypeVar, cast
+from typing import Any, Literal, TypeVar, cast
 
 from ..models import ApprovalDecision
 from ..oversight.interceptor import ExecutionInterceptor
@@ -28,6 +28,8 @@ def create_protector(manager: ApprovalManager, interceptor: ExecutionInterceptor
         timeout: float | None = None,
         on_decision: Callable[[ApprovalDecision], Any] | None = None,
         idempotency_key: Callable[..., str] | None = None,
+        safe_summary: Literal["completed", "no_changes", "changes_applied"] | None = None,
+        explanation_code: Literal["completed_requested_operation", "no_changes_needed"] | None = None,
     ) -> F | Callable[[F], F]:
         def decorate(target: F) -> F:
             action = action_name or target.__name__
@@ -57,7 +59,8 @@ def create_protector(manager: ApprovalManager, interceptor: ExecutionInterceptor
                         request_id=idempotency_key(*args, **kwargs) if idempotency_key else None,
                     )
                     return await interceptor.arun(
-                        request, lambda: target(*args, **kwargs), timeout, on_decision
+                        request, lambda: target(*args, **kwargs), timeout, on_decision,
+                        safe_summary=safe_summary, explanation_code=explanation_code,
                     )
 
                 return cast(F, async_wrapper)
@@ -72,7 +75,8 @@ def create_protector(manager: ApprovalManager, interceptor: ExecutionInterceptor
                     request_id=idempotency_key(*args, **kwargs) if idempotency_key else None,
                 )
                 return interceptor.run(
-                    request, lambda: target(*args, **kwargs), timeout, on_decision
+                    request, lambda: target(*args, **kwargs), timeout, on_decision,
+                    safe_summary=safe_summary, explanation_code=explanation_code,
                 )
 
             return cast(F, sync_wrapper)

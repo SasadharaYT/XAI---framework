@@ -111,3 +111,20 @@ See [the end-to-end developer guide](docs/developer-guide.md), [backend API cont
 - A failed authorization check always blocks execution. SDK-level duplicate claims protect one process; cross-process prevention requires the backend guarantee.
 - Approval decisions should be treated as data until receipt verification succeeds.
 
+## Protected tool execution receipts
+
+When the backend advertises execution reporting, protected synchronous and
+asynchronous calls confirm a start report after single-use authorization and
+before invocation. The SDK reports success or failure afterward. Completion
+reports are retried with the same request ID and payload. A delivery failure
+does not rerun the tool or replace its result or exception. A process crash
+can leave the backend with an incomplete start record.
+
+`@governance.protect(safe_summary="no_changes", explanation_code="no_changes_needed")`
+is an opt-in example for a tool whose successful return always means that no
+changes were needed. Select a catalog value appropriate to the tool's behavior.
+Supported summaries are `completed`, `no_changes`, and `changes_applied`.
+Supported explanation codes are `completed_requested_operation` and
+`no_changes_needed`. The backend renders these approved codes into catalog
+text. Raw tool results and exception messages remain in the calling process.
+

@@ -25,6 +25,11 @@ Before running a protected function, the SDK verifies and consumes the backend's
 single-use receipt. A dashboard approval or client-side flag alone is never
 authorization to execute.
 
+With execution reporting enabled, the SDK confirms a start report before it
+invokes the tool and reports the outcome afterward. The dashboard displays
+authorization, tool-reported outcomes, and verification and checkpoint
+coverage separately.
+
 ## Project layout
 
 The code for each component is in its own nested project directory:

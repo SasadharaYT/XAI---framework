@@ -307,10 +307,19 @@ def evaluate_action(
     payload: core.SDKActionIn,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     project_id: str = Depends(current_project),
+    reporting: str | None = Header(default=None, alias="X-Execution-Reporting"),
 ) -> dict[str, Any]:
     if idempotency_key != payload.request_id:
         raise HTTPException(400, "Idempotency-Key must match request_id")
+    from . import evidence_chain
+
+    def response_for_client(result):
+        if reporting != "1":
+            result.pop("execution_reporting_version", None)
+        return result
+
     with core.SessionLocal() as db:
+        evidence_chain.lock_project(db, project_id)
         agent, _, expires_at = _validate_action(db, payload, project_id)
         fingerprint = _fingerprint(payload)
         approval = db.scalar(
@@ -323,7 +332,7 @@ def evaluate_action(
             if previous is not None:
                 result = json.loads(previous.response_json)
                 result['approval_id'] = approval.id
-                return result
+                return response_for_client(result)
             return {"outcome": "approval_required", "reason": "Human review is required", "approval_id": approval.id,
                     "risk_level": "medium", "reason_code": "EXISTING_APPROVAL", "matched_rule": None,
                     "policy_version": "legacy", "authorization_receipt": None}
@@ -331,9 +340,15 @@ def evaluate_action(
         if previous is not None:
             if previous.project_id != project_id or previous.body_hash != fingerprint:
                 raise HTTPException(409, "Idempotency key was reused with different action data")
-            return json.loads(previous.response_json)
+            return response_for_client(json.loads(previous.response_json))
         response = evaluate(load_project_policy(db, project_id), action_name=payload.action_name,
                             project_id=project_id, agent_id=agent.id)
+        response["execution_reporting_version"] = 1
+        evidence_chain.append(db, project_id, payload.request_id, "evaluation", {
+            "agent_id": agent.id, "action_name": payload.action_name,
+            "outcome": response["outcome"], "risk_level": response["risk_level"],
+            "policy_version": response["policy_version"],
+        })
         if response["outcome"] == "allow":
             authorization = core.AutomaticAuthorization(
                 id=f"aut-{uuid.uuid4().hex}", request_id=payload.request_id,
@@ -361,8 +376,8 @@ def evaluate_action(
             previous = db.get(core.GovernanceEvaluation, payload.request_id)
             if previous is None or previous.project_id != project_id or previous.body_hash != fingerprint:
                 raise HTTPException(409, "Idempotency key was reused with different action data") from None
-            return json.loads(previous.response_json)
-        return response
+            return response_for_client(json.loads(previous.response_json))
+        return response_for_client(response)
 
 
 def load_project_policy(db: core.Session, project_id: str) -> Policy:
@@ -560,7 +575,10 @@ def verify_authorization(
     if payload.project_id != project_id:
         raise HTTPException(403, "Request project does not match the API key project")
     _reject_credentials(payload.action_parameters)
+    from . import evidence_chain
+
     with core.SessionLocal() as db:
+        evidence_chain.lock_project(db, project_id)
         _require_agent(db, project_id, payload.agent_id)
         evaluation = db.get(core.GovernanceEvaluation, payload.request_id)
         if evaluation is not None:
@@ -626,8 +644,11 @@ def verify_authorization(
             project_id=project_id,
             consumed_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
-        db.add(use)
         try:
+            if evaluation is not None and json.loads(evaluation.response_json).get("execution_reporting_version") == 1:
+                evidence_chain.append(db, project_id, payload.request_id, "authorization_verified", {},
+                                      timestamp=_iso(use.consumed_at))
+            db.add(use)
             db.commit()
         except IntegrityError:
             db.rollback()
