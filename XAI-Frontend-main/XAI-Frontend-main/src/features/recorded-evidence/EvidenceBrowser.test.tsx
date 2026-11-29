@@ -65,12 +65,81 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test.each([
+  ['incomplete', 'Incomplete', 'unconfigured'],
+  ['succeeded', 'Tool reported success', 'anchored'],
+  ['interrupted', 'Interrupted', 'mismatch'],
+] as const)(
+  'shows %s separately from verification and anchoring',
+  async (outcome, label, anchor) => {
+    const current = {
+      ...record,
+      authorization_consumptions: ['2026-11-28T10:00:01Z'],
+      execution_receipt: {
+        agent_id: 'agent-7',
+        action_name: 'read',
+        started_at: '2026-11-28T10:00:02Z',
+        finished_at: outcome === 'incomplete' ? null : '2026-11-28T10:00:03Z',
+        outcome,
+        stage: 'tool_execution',
+        failure_code: outcome === 'interrupted' ? 'interrupted' : null,
+        summary: null,
+      },
+      recorded_explanation:
+        outcome === 'succeeded'
+          ? {
+              text: 'The agent reports that no changes were needed.',
+              source: 'agent',
+              method: 'approved_catalog',
+              recorded_at: '2026-11-28T10:00:03Z',
+              policy_version: 'policy-v7',
+            }
+          : null,
+      evidence_chain: {
+        status: anchor === 'mismatch' ? ('invalid' as const) : ('verified' as const),
+        checked_through: 4,
+        head_position: 4,
+        head_hash: null,
+        checkpoint_matches: anchor === 'unconfigured' ? null : anchor === 'anchored',
+        anchor_status: anchor,
+        anchor_through: anchor === 'unconfigured' ? null : 4,
+        record_position: 4,
+      },
+    }
+    vi.mocked(apiClient.get).mockResolvedValueOnce({ data: page([current]) })
+    mount(true)
+    expect(await screen.findByText(/Authorization verified/)).toBeInTheDocument()
+    expect(screen.getByText(`Tool execution outcome: ${label}`)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        anchor === 'mismatch'
+          ? 'Evidence chain could not be verified'
+          : 'Local chain verified through record 4',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        {
+          unconfigured: 'Chain is not externally anchored',
+          anchored: 'External checkpoint verified through record 4',
+          mismatch: 'External checkpoint verification failed',
+        }[anchor],
+      ),
+    ).toBeInTheDocument()
+    if (outcome === 'succeeded') {
+      expect(screen.getByText('agent')).toBeInTheDocument()
+      expect(screen.getByText('approved_catalog')).toBeInTheDocument()
+    }
+  },
+)
+
 test.each([false, true])('renders only recorded evidence in the page (audit=%s)', async (audit) => {
   mount(audit)
   expect(await screen.findByText('Restricted by stored policy')).toBeInTheDocument()
   expect(screen.getByText('policy-v7')).toBeInTheDocument()
   expect(screen.getByText('block-delete (deny, priority 10)')).toBeInTheDocument()
-  expect(screen.getByText(/does not prove that the tool ran or succeeded/)).toBeInTheDocument()
+  expect(screen.getByText('Tool execution outcome: Not recorded')).toBeInTheDocument()
+  expect(screen.getByText('Chain is not externally anchored')).toBeInTheDocument()
   expect(screen.queryByText('User task received')).not.toBeInTheDocument()
   expect(screen.queryByText('248')).not.toBeInTheDocument()
   expect(apiClient.get).toHaveBeenCalledWith(

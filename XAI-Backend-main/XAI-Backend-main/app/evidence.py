@@ -1,11 +1,12 @@
-"""Read-only project evidence. Never mint receipts or infer execution events."""
+"""Read-only project evidence. Never mint authorizations or infer tool success."""
 import json
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 
 from . import main as core
+from .evidence_anchor import verification
 from .governance import _CREDENTIAL_MARKERS, _iso, _require_membership
 
 router = APIRouter()
@@ -52,7 +53,7 @@ def _evaluation(raw: str) -> dict:
     return {**values, 'field_states': states, 'record_state': 'recorded' if data is not None else 'unreadable'}
 
 
-def _evidence(db: core.Session, row: core.GovernanceEvaluation) -> dict:
+def _evidence(db: core.Session, row: core.GovernanceEvaluation, integrity: dict, events: list[dict]) -> dict:
     scope = (row.project_id, row.request_id)
     approval = db.scalar(select(core.GovernanceApproval).where(
         core.GovernanceApproval.project_id == scope[0], core.GovernanceApproval.request_id == scope[1]))
@@ -86,10 +87,35 @@ def _evidence(db: core.Session, row: core.GovernanceEvaluation) -> dict:
     consumptions = db.scalars(select(core.AuthorizationUse).where(
         core.AuthorizationUse.project_id == scope[0], core.AuthorizationUse.request_id == scope[1]
     ).order_by(core.AuthorizationUse.consumed_at)).all()
+    by_kind = {event["kind"]: event for event in events} if integrity["status"] == "verified" else {}
+    start = by_kind.get("execution_started")
+    finish = by_kind.get("execution_finished")
+    blocked = by_kind.get("execution_blocked")
+    terminal = finish or blocked
+    data = terminal["data"] if terminal else {}
+    execution = None
+    if start or terminal:
+        execution = {
+            "agent_id": by_kind["evaluation"]["data"]["agent_id"],
+            "action_name": by_kind["evaluation"]["data"]["action_name"],
+            "started_at": start["recorded_at"] if start else None,
+            "finished_at": finish["recorded_at"] if finish else None,
+            "outcome": data.get("outcome") or ("blocked" if blocked and not start else "incomplete"),
+            "stage": data.get("stage") or "tool_execution",
+            "failure_code": data.get("failure_code"),
+            "failure_recorded_at": terminal["recorded_at"] if data.get("failure_code") else None,
+            "summary": data.get("summary"),
+        }
+    explanation = data.get("explanation")
+    if explanation:
+        explanation = {**explanation, "recorded_at": finish["recorded_at"],
+                       "policy_version": by_kind["evaluation"]["data"]["policy_version"]}
     return {'request_id': row.request_id, 'project_id': row.project_id, 'evaluated_at': _iso(row.created_at),
             'evaluation': _evaluation(row.response_json), 'context': _redact(context), 'context_source': source,
             'human_review': review, 'authorization_consumptions': [_iso(use.consumed_at) for use in consumptions],
-            'execution_outcome': None, 'model_reasoning': None, 'integrity_status': 'not_verified'}
+            'execution_outcome': None, 'model_reasoning': None, 'integrity_status': 'not_verified',
+            'execution_receipt': execution, 'recorded_explanation': explanation,
+            'evidence_chain': {**integrity, "record_position": events[-1]["position"] if events else None}}
 
 
 def _access(db: core.Session, user: core.User, project_id: str) -> None:
@@ -108,7 +134,10 @@ def list_evaluations(project_id: str, limit: int = Query(50, ge=1, le=100),
             core.GovernanceEvaluation.created_at.desc(), core.GovernanceEvaluation.request_id.desc()
         ).limit(limit).offset(offset)).all()
         total = db.scalar(select(func.count()).select_from(core.GovernanceEvaluation).where(condition))
-        return {'project_id': project_id, 'items': [_evidence(db, row) for row in rows],
+        selected = {row.request_id: [] for row in rows}
+        integrity = verification(db, project_id, selected=selected)
+        return {'project_id': project_id,
+                'items': [_evidence(db, row, integrity, selected[row.request_id]) for row in rows],
                 'total': total, 'limit': limit, 'offset': offset}
 
 
@@ -120,4 +149,13 @@ def get_evaluation(project_id: str, request_id: str, user: core.User = Depends(c
             core.GovernanceEvaluation.project_id == project_id, core.GovernanceEvaluation.request_id == request_id))
         if row is None:
             raise HTTPException(404, 'Evaluation not found')
-        return _evidence(db, row)
+        selected = {request_id: []}
+        integrity = verification(db, project_id, selected=selected)
+        return _evidence(db, row, integrity, selected[request_id])
+
+
+@router.get('/api/v1/projects/{project_id}/evidence-verification')
+def verify_project_evidence(project_id: str, user: Annotated[core.User, Depends(core.current_user)]) -> dict:
+    with core.SessionLocal() as db:
+        _access(db, user, project_id)
+        return verification(db, project_id)

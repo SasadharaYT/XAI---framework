@@ -36,4 +36,5 @@ class EvaluationResult(BaseModel):
     reason: str | None = None
     approval_id: str | None = None
     authorization_receipt: str | None = None
+    execution_reporting_version: Literal[1] | None = None
 

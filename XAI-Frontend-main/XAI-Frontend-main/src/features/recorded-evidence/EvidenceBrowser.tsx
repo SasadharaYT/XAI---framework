@@ -31,8 +31,7 @@ function ProjectEvidence({ projectId, audit }: { projectId: string; audit: boole
     >
       <div className="recorded-evidence">
         <p className="muted">
-          Project: {projectId}. These records do not establish tool execution or provide model
-          reasoning. Record integrity has not been independently verified.
+          Project: {projectId}. Review policy decisions, authorizations, and tool-reported outcomes.
         </p>
         <button
           className="secondary-button"
@@ -242,10 +241,10 @@ function EvidenceDetails({ record }: { record: RecordedEvidence }) {
         )}
       </Card>
       <Card>
-        <h2>Authorization evidence and limitations</h2>
+        <h2>Authorization</h2>
         {record.authorization_consumptions.length ? (
           <>
-            <p>Authorization consumption recorded at:</p>
+            <p>Authorization verified. Receipt consumption recorded at:</p>
             <ul>
               {record.authorization_consumptions.map((time, index) => (
                 <li key={`${time}-${index}`}>{time}</li>
@@ -253,17 +252,84 @@ function EvidenceDetails({ record }: { record: RecordedEvidence }) {
             </ul>
           </>
         ) : (
-          <p>No authorization-consumption record is stored.</p>
+          <p>Not recorded</p>
         )}
-        <p>
-          Tool execution outcome: Not recorded. Consuming an authorization does not prove that the
-          tool ran or succeeded.
-        </p>
-        <p>Model reasoning: Not recorded. Record integrity: Not independently verified.</p>
+      </Card>
+      <ExecutionDetails record={record} />
+      <Card>
         <button type="button" className="secondary-button" onClick={() => exportEvidence(record)}>
           Download recorded evidence JSON
         </button>
       </Card>
     </section>
+  )
+}
+
+const outcomes = {
+  succeeded: 'Tool reported success',
+  failed: 'Tool reported failure',
+  interrupted: 'Interrupted',
+  blocked: 'Blocked before execution',
+  incomplete: 'Incomplete',
+}
+
+function ExecutionDetails({ record }: { record: RecordedEvidence }) {
+  const receipt = record.execution_receipt
+  const explanation = record.recorded_explanation
+  const chain = record.evidence_chain
+  let verification = 'Not recorded'
+  if (chain?.status === 'invalid') verification = 'Evidence chain could not be verified'
+  else if (chain?.status === 'verified' && chain.record_position != null) {
+    verification = `Local chain verified through record ${chain.checked_through}`
+  }
+
+  let anchor = 'Chain is not externally anchored'
+  if (chain?.anchor_status === 'unavailable') anchor = 'External checkpoint unavailable'
+  if (chain?.anchor_status === 'mismatch') anchor = 'External checkpoint verification failed'
+  if (chain?.anchor_status === 'anchored') {
+    const covered =
+      chain.record_position != null &&
+      chain.anchor_through != null &&
+      chain.record_position <= chain.anchor_through
+    anchor = covered
+      ? `External checkpoint verified through record ${chain.anchor_through}`
+      : `This evidence is outside the external checkpoint through record ${chain.anchor_through}`
+  }
+  return (
+    <>
+      <Card>
+        <h2>Tool execution</h2>
+        <p>Tool execution outcome: {receipt ? outcomes[receipt.outcome] : 'Not recorded'}</p>
+        <dl>
+          <Value name="Tool execution start report">{receipt?.started_at}</Value>
+          <Value name="Tool execution finish report">{receipt?.finished_at}</Value>
+          <Value name="Recorded stage">{receipt?.stage.replaceAll('_', ' ')}</Value>
+          <Value name="Failure details">{receipt?.failure_code?.replaceAll('_', ' ')}</Value>
+          <Value name="Failure recorded at">{receipt?.failure_recorded_at}</Value>
+          <Value name="Safe result summary">{receipt?.summary}</Value>
+        </dl>
+      </Card>
+      <Card>
+        <h2>Recorded explanation</h2>
+        {explanation ? (
+          <dl>
+            <Value name="Explanation">{explanation.text}</Value>
+            <Value name="Source">{explanation.source}</Value>
+            <Value name="Method">{explanation.method}</Value>
+            <Value name="Recorded at">{explanation.recorded_at}</Value>
+            <Value name="Policy version">{explanation.policy_version}</Value>
+          </dl>
+        ) : (
+          <p>Not recorded</p>
+        )}
+      </Card>
+      <Card>
+        <h2>Evidence integrity</h2>
+        <dl>
+          <Value name="Evidence chain">{verification}</Value>
+          <Value name="External anchoring">{anchor}</Value>
+        </dl>
+      </Card>
+    </>
   )
 }

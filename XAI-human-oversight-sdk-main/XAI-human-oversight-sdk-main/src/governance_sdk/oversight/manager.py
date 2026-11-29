@@ -99,7 +99,7 @@ class ApprovalManager:
         """Ask backend to evaluate whether approval is required."""
         try:
             data = self.http.request(
-                "POST", EVALUATE, headers={"Idempotency-Key": action.request_id},
+                "POST", EVALUATE, headers={"Idempotency-Key": action.request_id, "X-Execution-Reporting": "1"},
                 json=action.model_dump(mode="json"),
             )
             return EvaluationResult.model_validate(data)
@@ -110,7 +110,7 @@ class ApprovalManager:
         """Evaluate a protected action asynchronously."""
         try:
             data = await self.http.arequest(
-                "POST", EVALUATE, headers={"Idempotency-Key": action.request_id},
+                "POST", EVALUATE, headers={"Idempotency-Key": action.request_id, "X-Execution-Reporting": "1"},
                 json=action.model_dump(mode="json"),
             )
             return EvaluationResult.model_validate(data)

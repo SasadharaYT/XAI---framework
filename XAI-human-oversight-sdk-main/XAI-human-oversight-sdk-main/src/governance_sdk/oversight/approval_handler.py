@@ -21,6 +21,10 @@ from ..transport.endpoints import approval_cancel, approval_status
 from .wait_strategy import PollingWaitStrategy
 
 
+class _AuthorizationReceiptExpiredError(ApprovalExpiredError):
+    """An authorization expired during verification."""
+
+
 class ApprovalHandler:
     """Create, wait for, cancel, and verify approval requests."""
 
@@ -165,7 +169,7 @@ class ApprovalHandler:
                       "action_parameters": action.action_parameters},
             )
         except ApprovalExpiredError:
-            raise
+            raise _AuthorizationReceiptExpiredError("Authorization receipt has expired") from None
         except GovernanceError:
             raise AuthorizationVerificationError("Authorization receipt could not be consumed") from None
         self._assert_verified(data)
@@ -192,7 +196,7 @@ class ApprovalHandler:
                       "action_parameters": action.action_parameters},
             )
         except ApprovalExpiredError:
-            raise
+            raise _AuthorizationReceiptExpiredError("Authorization receipt has expired") from None
         except GovernanceError:
             raise AuthorizationVerificationError("Authorization receipt could not be consumed") from None
         self._assert_verified(data)
@@ -210,5 +214,5 @@ class ApprovalHandler:
         if expires.tzinfo is None or expires.utcoffset() is None:
             raise AuthorizationVerificationError("Authorization expiry must include a timezone")
         if expires <= datetime.now(timezone.utc):
-            raise ApprovalExpiredError("Authorization receipt has expired")
+            raise _AuthorizationReceiptExpiredError("Authorization receipt has expired")
 
